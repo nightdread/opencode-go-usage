@@ -1,0 +1,6 @@
+id = "jev-usage"
+name = "Jev Usage"
+version = "0.2.0"
+contract = "1.15"
+description = "Лимиты Go и OpenAI, расходы Jev и статистика текущего чата"
+capabilities = ["server-rpc"]

@@ -1,91 +1,31 @@
-# opencode-go-usage
+# OpenCode Go Usage
 
-OpenCode Go usage limits as a pill in OpenCode Desktop — no need to open the console.
+Desktop usage pills for OpenCode Go, OpenAI and Jev. Version 0.2.0 targets the Psychoscript interface in OpenCode Desktop 2.6.4 (contract 1.15). For the older Electron GUI, keep version 0.1.1.
 
-![The OpenCode Go usage pill menu](docs/pill.png)
+## Setup
 
-The pill above your composer shows the three Go allowances: the 5-hour window, the weekly limit and the monthly one, refreshed every minute. Green by default, yellow above 65%, red above 85%; click it for each limit's reset time. The plugin reads your saved OpenCode Go key through the running OpenCode server's API and polls `https://opencode.ai/inference/go/v1/usage` — the key is never written to a config file.
-
-### Install
-
-Requires OpenCode Desktop and a saved OpenCode Go key (`/connect` → OpenCode Go).
+Install the package on the OpenCode server:
 
 ```sh
 opencode plugin add @nightdread/opencode-go-usage
 ```
 
-or from this repository:
+Set the relevant environment variables for the server process, then restart it.
 
-```sh
-opencode plugin add github:nightdread/opencode-go-usage
-```
+- **Go** — supply `OPENCODE_GO_API_KEY` through the server environment or use the saved credential option below.
+- **Saved Go and OpenAI credentials** — set `USAGE_OPENCODE_BIN` to the absolute path of a trusted OpenCode CLI. The plugin runs `api credential.list` against the loopback server on port 4096 (override with `USAGE_OPENCODE_PORT`). The CLI must already have access. OpenAI requires an active ChatGPT OAuth login. No Codex installation is required.
+- **Jev** — set `JEV_ROUTE_LOG` to the absolute path of a compatible JSONL routing log. This package displays routing statistics and does not install a router. For per-model totals the optional Python 3 helper at `/usr/bin/python3` reads the OpenCode 2.x session_message table in read-only mode under XDG_DATA_HOME or ~/.local/share.
 
-or manually: copy the folder with `gui-experimental.cjs` at its root, e.g. `~/.config/opencode/plugins/go-usage`, and add the path to `plugins` in `opencode.json`.
+Use only on a trusted single-user server. The server reads credentials locally and sends the relevant credential to the Go or ChatGPT usage endpoint. The desktop receives usage summaries over the openai-usage RPC. Anyone with access to that RPC can request session statistics. Never commit keys or logs.
 
-### Build from source
+## Desktop
 
-```sh
-npm install
-npm run bundle
-```
+Enable **Jev Usage** and review the server-rpc permission. If the server already provides the compatible openai-usage RPC, install only the GUI. Extract jev-usage-0.2.0.zip into ~/.config/opencode/plugins/ so that jev-usage/plugin.toml and jev-usage/init.js sit together. Restart Desktop and open a session on the configured server. Avoid installing duplicate copies.
 
-MIT licensed. Русская версия README — ниже.
+The Go and OpenAI pills refresh about once a minute. Jev refreshes about every six seconds. Only available data is shown. Labels are in Russian and time is displayed in Minsk time.
 
----
+- Jev shows daily, seven-day and monthly routing estimates, provider groups, retries and difficulty.
+- The session pill shows the last routed model and difficulty (Ⅰ simple, Ⅱ regular, Ⅲ complex). Its menu separates router tokens from model totals including reasoning and cache reads/writes. A retry counts as an attempt, not a new task.
+- The log reader accepts usage rows with input, output and usd, auto/primary rows with id, providerID and tier, and retry rows with the replacement model. Include ISO time and session on every row. Set sessionMeter to true on metered routes. Missing scores remain unknown.
 
-# opencode-go-usage · Русский
-
-GUI-плагин OpenCode Desktop: показывает остаток лимитов OpenCode Go прямо в приложении — пилюлей над строкой ввода, чтобы не открывать консоль.
-
-![Меню пилюли с лимитами OpenCode Go](docs/pill.png)
-
-- **5ч** — 5-часовое окно (20% месячной нормы), **нед** — недельный лимит (50%), **мес** — месячная норма.
-- Цвет пилюли: зелёный → жёлтый (>65%) → красный (>85%).
-- Клик открывает меню с каждым лимитом и временем сброса (у недельного и месячного — дата и время).
-- Обновление раз в 5 минут. Ключ никуда не записывается: плагин берёт сохранённый ключ OpenCode Go через API работающего сервера OpenCode (`credential.list`) и опрашивает `https://opencode.ai/inference/go/v1/usage`.
-
-## Установка
-
-Нужен OpenCode Desktop и сохранённый ключ OpenCode Go (`/connect` → OpenCode Go).
-
-```sh
-opencode plugin add @nightdread/opencode-go-usage
-```
-
-или из этого репозитория:
-
-```sh
-opencode plugin add github:nightdread/opencode-go-usage
-```
-
-или вручную: скопируйте папку с `gui-experimental.cjs` в корне, например `~/.config/opencode/plugins/go-usage`, и добавьте путь в `plugins` в `opencode.json`.
-
-```jsonc
-{
-  "plugins": [
-    "./plugins/go-usage"
-  ]
-}
-```
-
-Путь относительный — от каталога с `opencode.json`. На Windows подойдёт и абсолютный путь с прямыми слэшами.
-
-Пилюля появляется над строкой ввода после первого опроса (несколько секунд). На сессиях сабагентов пилюля не показывается.
-
-## Сборка из исходников
-
-```sh
-npm install
-npm run bundle
-```
-
-Готовый бандл появится в `dist/gui-experimental.cjs` — скопируйте его в папку плагина.
-
-## Ограничения
-
-- Данные берутся из публичного usage-API OpenCode Go; если ключ не сохранён или подписки нет, пилюля показывает «Go: нет данных».
-- GUI-плагины OpenCode — экспериментальные, возможны изменения API между версиями.
-
-## Лицензия
-
-MIT
+Run `npm test` with Node.js 24 or newer. No GUI compilation is needed.

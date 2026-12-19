@@ -1,10 +1,15 @@
 {
   "name": "@nightdread/opencode-go-usage",
-  "version": "0.1.1",
-  "description": "OpenCode Go usage limits as a pill in OpenCode Desktop",
+  "version": "0.2.0",
+  "description": "OpenCode Desktop usage pills for Go, OpenAI and Jev routing",
   "license": "MIT",
   "type": "module",
-  "files": ["src", "dist"],
+  "files": [
+    "src",
+    "gui",
+    "server/*.mjs",
+    "server/model_tokens.py"
+  ],
   "repository": {
     "type": "git",
     "url": "git+https://github.com/nightdread/opencode-go-usage.git"
@@ -12,17 +17,12 @@
   "exports": {
     ".": "./src/index.ts",
     "./tui": "./src/tui.tsx",
-    "./gui-experimental": "./dist/gui-experimental.cjs"
+    "./gui-experimental": "./gui/plugin.toml"
   },
   "scripts": {
-    "bundle": "vite build"
+    "test": "node --test test/*.test.mjs"
   },
   "dependencies": {
     "@opencode/plugin": "latest"
-  },
-  "devDependencies": {
-    "solid-js": "^1.9.0",
-    "vite": "^7.0.0",
-    "vite-plugin-solid": "^2.11.0"
   }
 }

@@ -1,8 +1,6 @@
 name: publish
 
 on:
-  release:
-    types: [published]
   push:
     tags: ['v*']
 
@@ -19,6 +17,5 @@ jobs:
         with:
           node-version: '24'
           registry-url: 'https://registry.npmjs.org'
-      - run: npm install --no-audit --no-fund
-      - run: npm run bundle
+      - run: npm test
       - run: npm publish --access public
