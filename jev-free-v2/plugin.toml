@@ -1,8 +1,12 @@
 id = "jev-subagents"
 name = "Jev Subagents"
-version = "0.5.0"
+version = "0.6.0"
 contract = "1.22"
 entry = "init.ts"
-description = "DSH-трекер: цветное дерево связей, плитки метрик, графики и статистика субагентов"
+description = "DSH-трекер: ветви, таймлайн, лог, статистика, графики, экспорт"
+
+[[stores]]
+name = "subagent-stats"
+scope = "global"
 authors = ["nightdread"]
 license = "MIT"
