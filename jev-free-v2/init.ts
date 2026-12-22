@@ -88,10 +88,12 @@ export default plugin.defineWindow((ctx: any) => {
   const searchEditor = ctx.CreateEditor("")
 
   // --- Персистентный кэш статистики (переживает перезапуск Desktop) ---
-  const savedStats = Store.Value<Record<string, any>>("subagent-stats", {})
+  // Ключ с версией: смена схемы парсинга инвалидирует старые записи
+  const savedStats = Store.Value<Record<string, any>>("subagent-stats-v2", {})
 
   // Последний запущенный инструмент каждого субагента (из потока событий сервера)
   const lastTool = new Map<string, string>()
+  const lastToolTitle = new Map<string, string>()
   // Живое превью последнего текста (для работающих агентов)
   const previewLive = new Map<string, string>()
 
@@ -154,9 +156,11 @@ export default plugin.defineWindow((ctx: any) => {
           const arr = Array.isArray(res.json) ? res.json : (res.json && res.json.data) || []
           for (const m of arr) {
             st.messages++
-            const info = m && (m.info || m)
-            if (info && (!info.role || info.role === "assistant")) {
-              const t = info.tokens || {}
+            // Форма ответа: плоское сообщение { type, tokens, cost, content: [parts] }
+            const msg = (m && m.info) || m
+            const type = msg ? msg.type || msg.role : null
+            if (msg && (!type || type === "assistant")) {
+              const t = msg.tokens || {}
               st.input += t.input || 0
               st.output += t.output || 0
               st.reasoning += t.reasoning || 0
@@ -165,16 +169,22 @@ export default plugin.defineWindow((ctx: any) => {
               st.lastTokens =
                 (t.input || 0) + (t.output || 0) + (t.reasoning || 0) +
                 ((t.cache && t.cache.read) || 0) + ((t.cache && t.cache.write) || 0)
-              st.cost += info.cost || 0
+              st.cost += msg.cost || 0
             }
-            const parts = (m && (m.parts || (m.info && m.info.parts))) || []
+            const parts = (msg && (msg.content || msg.parts)) || []
             for (const p of parts as any[]) {
-              if (!p) continue
+              if (!p || typeof p !== "object") continue
               if (p.type === "tool") {
                 st.toolCalls++
-                const name = p.tool || p.name || "tool"
-                if (st.tools.length < 8) st.tools.push(String(name))
-                lastTool.set(id, String(name))
+                const name = String(p.name || p.tool || "tool")
+                const stt = p.state || {}
+                const inp = stt.input || {}
+                const title = String(
+                  stt.title || inp.command || inp.filePath || inp.pattern || inp.description || name,
+                )
+                if (st.tools.length < 8) st.tools.push(name)
+                lastTool.set(id, name)
+                lastToolTitle.set(id, title)
               } else if (p.type === "text" && p.text) {
                 st.lastText = truncate(String(p.text), 200)
               }
@@ -315,6 +325,7 @@ export default plugin.defineWindow((ctx: any) => {
       model: s.usageModelId || s.modelId || "",
       provider: s.providerId || "",
       tool: lastTool.get(s.id) || "",
+      toolTitle: lastToolTitle.get(s.id) || "",
       tokens: tokens, input: input, output: output, reasoning: reasoning, cache: cache,
       lastTokens: lastTokens,
       cost: cost,
@@ -519,11 +530,11 @@ export default plugin.defineWindow((ctx: any) => {
     ]
     const shown = parts.filter((p) => p[1] > 0)
     if (!shown.length) return null
-    const segs = shown.map((p) =>
-      ui.col(
-        { w: Math.max(2, Math.round((p[1] / r.tokens) * 100)) + "%", h: 8, fill: p[2], radius: 2 },
-        [],
-      ),
+    // Ширины: округляем, хвосту отдаём остаток, чтобы сумма была ровно 100%
+    const widths = shown.map((p) => Math.max(2, Math.round((p[1] / r.tokens) * 100)))
+    widths[widths.length - 1] = Math.max(2, 100 - widths.slice(0, -1).reduce((a, b) => a + b, 0))
+    const segs = shown.map((p, i) =>
+      ui.col({ w: widths[i] + "%", h: 8, fill: p[2], radius: 2 }, []),
     )
     const legend = shown.map((p) =>
       ui.row({ gap: 3, align: "center" }, [
@@ -594,7 +605,8 @@ export default plugin.defineWindow((ctx: any) => {
       )
     }
     if (r.tool) {
-      body.push(ui.text(toolGlyph(r.tool) + " " + truncate(r.tool, 60), { size: 10, color: "text-weak" }))
+      const line = r.toolTitle ? r.tool + " · " + truncate(r.toolTitle, 46) : r.tool
+      body.push(ui.text(toolGlyph(r.tool) + " " + line, { size: 10, color: "text-weak" }))
     }
     if (r.tools.length) {
       body.push(
