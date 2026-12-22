@@ -1,6 +1,6 @@
 id = "jev-subagents"
 name = "Jev Subagents"
-version = "0.2.0"
+version = "0.3.0"
 contract = "1.22"
 entry = "init.ts"
 description = "DSH-трекер субагентов: дерево связей, карточки агентов, статистика и сводка по токенам/стоимости"

@@ -221,6 +221,35 @@ export default plugin.defineWindow((ctx: any) => {
     }
   }
 
+  // Цветная полоса разбивки токенов (in / out / think / cache)
+  function tokenBar(r: Row) {
+    if (r.tokensPending || !r.tokens) return null
+    const parts: Array<[string, number, string]> = [
+      ["in", r.input, "avatar-cyan"],
+      ["out", r.output, "avatar-green"],
+      ["think", r.reasoning, "avatar-purple"],
+      ["cache", r.cache, "avatar-orange"],
+    ]
+    const shown = parts.filter((p) => p[1] > 0)
+    if (!shown.length) return null
+    const segs = shown.map((p) =>
+      ui.col(
+        { w: Math.max(2, Math.round((p[1] / r.tokens) * 100)) + "%", h: 8, fill: p[2], radius: 2 },
+        [],
+      ),
+    )
+    const legend = shown.map((p) =>
+      ui.row({ gap: 3, align: "center" }, [
+        ui.text("●", { size: 9, color: p[2] }),
+        ui.text(p[0] + " " + fmtTokens(p[1]), { size: 9, color: "text-weak" }),
+      ]),
+    )
+    return ui.col({ w: "full", gap: 3 }, [
+      ui.row({ gap: 2, w: "full" }, segs),
+      ui.row({ gap: 8, w: "full", wrap: true }, legend),
+    ])
+  }
+
   // --- Детальная карточка выбранного агента ---
   function agentCard(view: any, r: Row, titleOf: (id: string) => string) {
     const head: any[] = [
@@ -259,6 +288,8 @@ export default plugin.defineWindow((ctx: any) => {
       ui.row({ gap: 8, align: "center", w: "full" }, head),
       ui.col({ w: "full", gap: 2 }, kv),
     ]
+    const bar = tokenBar(r)
+    if (bar) body.push(bar)
     if (r.tools.length) {
       body.push(
         ui.text("инструменты: " + r.tools.join(", "), { size: 10, color: "text-weak" }),
@@ -291,15 +322,21 @@ export default plugin.defineWindow((ctx: any) => {
     const cost = all.reduce((n, r) => n + r.cost, 0)
     const pending = all.some((r) => r.tokensPending)
     const card = (label: string, value: string, color: string, num: number) =>
-      ui.col({ w: "full", pad: 8, gap: 2, fill: "surface-1", radius: 8 }, [
-        ui.text(label, { size: 9, color: "text-weak" }),
-        ui.text(value, { size: 15, weight: "semibold", color: color }),
-      ])
+      ui.col(
+        { grow: 1, pad: 8, gap: 2, fill: "surface-1", radius: 8, border: "border-weak" },
+        [
+          ui.row({ gap: 4, align: "center" }, [
+            ui.text("●", { size: 9, color: color }),
+            ui.text(label, { size: 9, color: "text-weak" }),
+          ]),
+          ui.text(value, { size: 16, weight: "semibold", color: color }),
+        ],
+      )
     return ui.row({ gap: 6, w: "full" }, [
-      card("субагентов", String(all.length), "text", all.length),
+      card("субагентов", String(all.length), "accent", all.length),
       card("активных", String(active), active ? "status-success" : "text-weak", active),
-      card("токены", pending ? "…" : fmtTokens(tokens), "text", tokens),
-      card("стоимость", pending ? "…" : fmtMoney(cost), "text", cost),
+      card("токены", pending ? "…" : fmtTokens(tokens), "avatar-cyan", tokens),
+      card("стоимость", pending ? "…" : fmtMoney(cost), "avatar-green", cost),
       errors ? card("ошибок", String(errors), "status-danger", errors) : null,
     ].filter(Boolean))
   }
@@ -347,9 +384,29 @@ export default plugin.defineWindow((ctx: any) => {
 
   function sectionTitle(text: string, hint?: string) {
     return ui.row({ gap: 8, align: "center", w: "full" }, [
+      ui.text("▮", { size: 11, color: "accent" }),
       ui.text(text, { weight: "semibold", size: 12 }),
       hint ? ui.text(hint, { size: 10, color: "text-weak" }) : null,
     ].filter(Boolean))
+  }
+
+  // --- График: токены по агентам ---
+  function agentChart(all: Row[], field: "tokens" | "cost") {
+    const byAgent = new Map<string, number>()
+    for (const r of all) {
+      const k = r.agent || "—"
+      byAgent.set(k, (byAgent.get(k) || 0) + (r as any)[field])
+    }
+    const entries = [...byAgent.entries()].filter((e) => e[1] > 0).sort((a, b) => b[1] - a[1])
+    if (entries.length < 2) return null
+    const color = field === "tokens" ? "accent" : "avatar-green"
+    return ui.chart({
+      kind: "bar",
+      horizontal: true,
+      labels: entries.map((e) => e[0]),
+      series: [{ name: field === "tokens" ? "токены" : "стоимость", values: entries.map((e) => e[1]), color: color }],
+      height: Math.min(220, 40 + entries.length * 30),
+    })
   }
 
   function build(view: any, props: any) {
@@ -429,6 +486,19 @@ export default plugin.defineWindow((ctx: any) => {
     if (table) {
       body.push(sectionTitle("Статистика по агентам"))
       body.push(table)
+    }
+
+    const tokenChart = agentChart(all, "tokens")
+    if (tokenChart) {
+      body.push(sectionTitle("Токены по агентам"))
+      body.push(tokenChart)
+    }
+    if (all.reduce((n, r) => n + r.cost, 0) > 0) {
+      const costChart = agentChart(all, "cost")
+      if (costChart) {
+        body.push(sectionTitle("Стоимость по агентам"))
+        body.push(costChart)
+      }
     }
 
     if (detached.length) {
