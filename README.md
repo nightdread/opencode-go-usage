@@ -29,3 +29,14 @@ The Go and OpenAI pills refresh about once a minute. Jev refreshes about every s
 - The log reader accepts usage rows with input, output and usd, auto/primary rows with id, providerID and tier, and retry rows with the replacement model. Include ISO time and session on every row. Set sessionMeter to true on metered routes. Missing scores remain unknown.
 
 Run `npm test` with Node.js 24 or newer. No GUI compilation is needed.
+
+---
+
+## Jev Subagents — живой трекер субагентов (0.1.0)
+
+Каталог [`jev-free-v2/`](jev-free-v2/) содержит развёрнутый роутинг-плагин
+`jev-free-v2` и его новую GUI-часть **Jev Subagents**: панель в OpenCode Desktop
+со статусами дочерних сессий-субагентов (агент, модель, время работы, токены,
+стоимость, последний инструмент), кнопкой перехода в сессию и секцией
+«Другие сессии». Токены/стоимость завершённых субагентов дозагружаются с сервера
+автоматически. Включается в Settings → Extensions → Plugins.

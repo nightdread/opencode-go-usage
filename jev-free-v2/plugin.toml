@@ -1,0 +1,8 @@
+id = "jev-subagents"
+name = "Jev Subagents"
+version = "0.1.0"
+contract = "1.22"
+entry = "init.ts"
+description = "Живой трекер субагентов: панель со статусом, моделью, токенами и стоимостью дочерних сессий"
+authors = ["nightdread"]
+license = "MIT"
