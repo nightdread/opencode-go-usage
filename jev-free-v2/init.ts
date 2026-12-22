@@ -1,15 +1,19 @@
 // Jev Subagents — GUI-часть плагина jev-free-v2 (OpenCode Desktop)
-// Панель «Субагенты»: живой статус дочерних сессий (субагентов) текущей сессии.
+// DSH-стиль: сводка, дерево связей субагентов, карточка агента, статистика.
 import plugin from "@opencode/plugin"
 import ui from "@opencode/ui"
 
-const DOT = "●"
-
 function fmtTokens(n: number): string {
   if (!n) return "0"
-  if (n >= 1000000) return (n / 1000000).toFixed(1) + "M"
+  if (n >= 1000000) return (n / 1000000).toFixed(2) + "M"
   if (n >= 1000) return (n / 1000).toFixed(n >= 10000 ? 0 : 1) + "k"
   return String(n)
+}
+
+function fmtMoney(n: number): string {
+  if (!n) return "$0"
+  if (n < 0.01) return "$" + n.toFixed(4)
+  return "$" + n.toFixed(2)
 }
 
 function fmtElapsed(ms: number): string {
@@ -21,23 +25,23 @@ function fmtElapsed(ms: number): string {
   return h + "ч" + (m % 60 ? " " + (m % 60) + "м" : "")
 }
 
-function statusMeta(status: string): { color: string; label: string } {
+function statusMeta(status: string): { color: string; tone: string; label: string; short: string } {
   switch (status) {
     case "busy":
-      return { color: "status-success", label: "работает" }
+      return { color: "status-success", tone: "accent", label: "работает", short: "▸" }
     case "waiting-permission":
-      return { color: "status-warning", label: "ждёт разрешения" }
+      return { color: "status-warning", tone: "warning", label: "ждёт разрешения", short: "⏸" }
     case "waiting-question":
-      return { color: "status-warning", label: "ждёт ответа" }
+      return { color: "status-warning", tone: "warning", label: "ждёт ответа", short: "❓" }
     case "error":
-      return { color: "status-danger", label: "ошибка" }
+      return { color: "status-danger", tone: "danger", label: "ошибка", short: "✗" }
     default:
-      return { color: "text-weak", label: "завершён" }
+      return { color: "text-weak", tone: "", label: "завершён", short: "✓" }
   }
 }
 
 function truncate(text: string, max: number): string {
-  const t = text.replace(/\s+/g, " ").trim()
+  const t = String(text).replace(/\s+/g, " ").trim()
   return t.length > max ? t.slice(0, max - 1) + "…" : t
 }
 
@@ -45,7 +49,6 @@ export default plugin.defineWindow((ctx: any) => {
   const Sessions = ctx.GetService("Sessions")
   const Tabs = ctx.GetService("Tabs")
   const Server = ctx.GetService("Server")
-  const Layout = ctx.GetService("Layout")
 
   const changed = ctx.CreateSignal()
   const tick = ctx.CreateSignal()
@@ -56,37 +59,69 @@ export default plugin.defineWindow((ctx: any) => {
   // Статистика дочерних сессий, дозагружаемая с сервера после завершения агента:
   // Desktop считает usage только прочитанных сессий, поэтому для «завершённых»
   // сами запрашиваем GET /api/session/{id}/message и суммируем токены/стоимость.
-  const stats = new Map<string, { tokens: number; cost: number; failed: boolean }>()
+  type Stats = {
+    tokens: number
+    input: number
+    output: number
+    reasoning: number
+    cache: number
+    cost: number
+    messages: number
+    toolCalls: number
+    tools: string[]
+    failed: boolean
+  }
+  const stats = new Map<string, Stats>()
   const fetching = new Set<string>()
+
+  function emptyStats(failed: boolean): Stats {
+    return {
+      tokens: 0, input: 0, output: 0, reasoning: 0, cache: 0, cost: 0,
+      messages: 0, toolCalls: 0, tools: [], failed: failed,
+    }
+  }
 
   function ensureStats(id: string, status: string) {
     if (status === "busy" || stats.has(id) || fetching.has(id)) return
     fetching.add(id)
     task.spawn(async () => {
+      const st = emptyStats(false)
       try {
-        const res = await Server.RequestAsync("GET", "/api/session/" + encodeURIComponent(id) + "/message")
-        let tokens = 0
-        let cost = 0
-        let failed = !res.ok
+        const res = await Server.RequestAsync(
+          "GET",
+          "/api/session/" + encodeURIComponent(id) + "/message",
+        )
+        st.failed = !res.ok
         if (res.ok) {
           const arr = Array.isArray(res.json) ? res.json : (res.json && res.json.data) || []
           for (const m of arr) {
+            st.messages++
             const info = m && (m.info || m)
-            if (!info || (info.role && info.role !== "assistant")) continue
-            const t = info.tokens || {}
-            tokens +=
-              (t.input || 0) + (t.output || 0) + (t.reasoning || 0) +
-              ((t.cache && t.cache.read) || 0) + ((t.cache && t.cache.write) || 0)
-            cost += info.cost || 0
+            if (info && (!info.role || info.role === "assistant")) {
+              const t = info.tokens || {}
+              st.input += t.input || 0
+              st.output += t.output || 0
+              st.reasoning += t.reasoning || 0
+              st.cache += ((t.cache && t.cache.read) || 0) + ((t.cache && t.cache.write) || 0)
+              st.tokens = st.input + st.output + st.reasoning + st.cache
+              st.cost += info.cost || 0
+            }
+            const parts = (m && (m.parts || (m.info && m.info.parts))) || []
+            for (const p of parts as any[]) {
+              if (!p || p.type !== "tool") continue
+              st.toolCalls++
+              const name = p.tool || p.name || "tool"
+              if (st.tools.length < 8) st.tools.push(String(name))
+              lastTool.set(id, String(name))
+            }
           }
         }
-        stats.set(id, { tokens: tokens, cost: cost, failed: failed })
-        changed.Fire()
       } catch (e) {
-        stats.set(id, { tokens: 0, cost: 0, failed: true })
-      } finally {
-        fetching.delete(id)
+        st.failed = true
       }
+      stats.set(id, st)
+      fetching.delete(id)
+      changed.Fire()
     })
   }
 
@@ -121,24 +156,43 @@ export default plugin.defineWindow((ctx: any) => {
     }
   })
 
+  // --- Состояние представления ---
+  const expanded: Record<string, boolean> = {}
+  let selectedId = ""
+
   function toRow(s: any, now: number) {
     const status = s.status || (s.busy ? "busy" : "idle")
     const created = s.created || now
     const elapsed = s.busy ? now - created : (s.updated || now) - created
     const st = stats.get(s.id)
     const u = s.usage
-    const tokens = st && !st.failed
-      ? st.tokens
-      : u ? (u.input || 0) + (u.output || 0) + (u.reasoning || 0) : 0
-    const cost = st ? st.cost : s.cost || 0
+    let tokens = 0, input = 0, output = 0, reasoning = 0, cache = 0
+    let cost = s.cost || 0
+    let messages = s.messages
+    let toolCalls = 0
+    let tools: string[] = []
+    if (st && !st.failed) {
+      input = st.input; output = st.output; reasoning = st.reasoning
+      cache = st.cache; tokens = st.tokens; cost = st.cost || cost
+      messages = st.messages; toolCalls = st.toolCalls; tools = st.tools
+    } else if (u) {
+      input = u.input || 0; output = u.output || 0; reasoning = u.reasoning || 0
+      cache = (u.cacheRead || 0) + (u.cacheWrite || 0)
+      tokens = input + output + reasoning + cache
+    }
     return {
       id: s.id,
-      title: truncate(s.title || s.id, 46),
+      parentId: s.parentId || "",
+      title: truncate(s.title || s.id, 44),
       agent: s.agent || "",
       model: s.usageModelId || s.modelId || "",
+      provider: s.providerId || "",
       tool: lastTool.get(s.id) || "",
-      tokens: tokens,
+      tokens: tokens, input: input, output: output, reasoning: reasoning, cache: cache,
       cost: cost,
+      messages: typeof messages === "number" ? messages : 0,
+      toolCalls: toolCalls,
+      tools: tools,
       tokensPending: !!(!st && status !== "busy"),
       elapsed: elapsed,
       status: status,
@@ -146,125 +200,278 @@ export default plugin.defineWindow((ctx: any) => {
     }
   }
 
-  function byActivity(a: any, b: any): number {
-    const active = (r: any) => (r.status === "idle" ? 0 : 1)
+  type Row = ReturnType<typeof toRow>
+
+  function byActivity(a: Row, b: Row): number {
+    const active = (r: Row) => (r.status === "idle" ? 0 : 1)
     return active(b) - active(a) || b.elapsed - a.elapsed
   }
 
-  function rowNode(view: any, r: any) {
-    const info: any[] = []
-    if (r.agent) info.push(ui.text(r.agent, { size: 10, color: "accent" }))
-    if (r.model) info.push(ui.text(r.model, { size: 10, color: "text-weak" }))
-    info.push(ui.text(fmtElapsed(r.elapsed), { size: 10, color: "text-weak" }))
-    info.push(
-      ui.text(
-        r.tokensPending ? "ткн: …" : r.tokens ? fmtTokens(r.tokens) + " ткн" : "0 ткн",
-        { size: 10, color: r.tokensPending ? "text-weak" : "text" },
-      ),
-    )
-    if (r.cost) info.push(ui.text("$" + r.cost.toFixed(4), { size: 10, color: "text-weak" }))
-
-    const lines: any[] = [
-      ui.row({ gap: 6, align: "center", w: "full" }, [
-        ui.text(DOT, { color: r.meta.color, size: 12 }),
-        ui.text(r.title, { size: 12, weight: "semibold" }),
-      ]),
-      ui.row({ gap: 10, align: "center", w: "full" }, info),
-      ui.text(r.meta.label, { size: 10, color: r.meta.color }),
-    ]
-    if (r.tool) {
-      lines.push(ui.text("🔧 " + truncate(r.tool, 60), { size: 10, color: "text-weak" }))
+  // --- Узлы дерева (связи parent → child) ---
+  function treeNode(r: Row, childrenMap: Map<string, Row[]>): any {
+    const kids = (childrenMap.get(r.id) || []).sort(byActivity)
+    if (!(r.id in expanded)) expanded[r.id] = true
+    return {
+      id: r.id,
+      label: truncate(r.title, 40),
+      detail: [r.agent, r.model].filter(Boolean).join(" · ") || undefined,
+      badge: r.meta.short + " " + r.meta.label,
+      expandable: kids.length > 0,
+      children: kids.length ? kids.map((k) => treeNode(k, childrenMap)) : undefined,
     }
-
-    return ui.col(
-      { w: "full", pad: 8, gap: 3, fill: "surface-1", radius: 8 },
-      [
-        ui.col({ w: "full", gap: 3 }, lines),
-        ui.row({ gap: 6, align: "center", w: "full" }, [
-          ui.text(r.id, { size: 9, color: "text-weak" }),
-          ui.button({
-            text: "→ сессия",
-            size: "small",
-            onPress: view.Handler(() => Tabs.Open({ sessionId: r.id })),
-          }),
-        ]),
-      ],
-    )
   }
 
-  function build(view: any, parentId: string) {
+  // --- Детальная карточка выбранного агента ---
+  function agentCard(view: any, r: Row, titleOf: (id: string) => string) {
+    const head: any[] = [
+      ui.text(r.meta.short, { color: r.meta.color, size: 14 }),
+      ui.text(r.title, { size: 13, weight: "semibold" }),
+      ui.pill({ text: r.meta.label, tone: r.meta.tone }),
+    ]
+    if (r.agent) head.push(ui.pill({ text: r.agent, tone: "accent" }))
+
+    const kv: any[] = []
+    const add = (k: string, v: string) => {
+      kv.push(
+        ui.row({ gap: 6, w: "full" }, [
+          ui.text(k, { size: 10, color: "text-weak", w: 110 }),
+          ui.text(v, { size: 10, color: "text" }),
+        ]),
+      )
+    }
+    add("модель", (r.provider ? r.provider + "/" : "") + (r.model || "—"))
+    add("статус", r.meta.label)
+    add("время", fmtElapsed(r.elapsed))
+    add("сообщений", String(r.messages))
+    add("вызовов инструм.", String(r.toolCalls))
+    add(
+      "токены",
+      r.tokensPending ? "загрузка…" : fmtTokens(r.tokens) + " (in " + fmtTokens(r.input) +
+        " / out " + fmtTokens(r.output) + " / think " + fmtTokens(r.reasoning) +
+        " / cache " + fmtTokens(r.cache) + ")",
+    )
+    add("стоимость", fmtMoney(r.cost))
+    if (r.tool) add("текущий вызов", truncate(r.tool, 48))
+    const parentTitle = r.parentId ? titleOf(r.parentId) : ""
+    if (parentTitle) add("родитель", truncate(parentTitle, 40))
+
+    const body: any[] = [
+      ui.row({ gap: 8, align: "center", w: "full" }, head),
+      ui.col({ w: "full", gap: 2 }, kv),
+    ]
+    if (r.tools.length) {
+      body.push(
+        ui.text("инструменты: " + r.tools.join(", "), { size: 10, color: "text-weak" }),
+      )
+    }
+    body.push(
+      ui.row({ gap: 6, w: "full" }, [
+        ui.button({
+          text: "→ сессия",
+          size: "small",
+          onPress: view.Handler(() => Tabs.Open({ sessionId: r.id })),
+        }),
+        r.parentId
+          ? ui.button({
+              text: "→ родитель",
+              size: "small",
+              onPress: view.Handler(() => Tabs.Open({ sessionId: r.parentId })),
+            })
+          : null,
+      ].filter(Boolean)),
+    )
+    return ui.col({ w: "full", pad: 10, gap: 6, fill: "surface-1", radius: 8 }, body)
+  }
+
+  // --- Сводка ---
+  function summaryCards(all: Row[]) {
+    const active = all.filter((r) => r.status !== "idle" && r.status !== "error").length
+    const errors = all.filter((r) => r.status === "error").length
+    const tokens = all.reduce((n, r) => n + r.tokens, 0)
+    const cost = all.reduce((n, r) => n + r.cost, 0)
+    const pending = all.some((r) => r.tokensPending)
+    const card = (label: string, value: string, color: string, num: number) =>
+      ui.col({ w: "full", pad: 8, gap: 2, fill: "surface-1", radius: 8 }, [
+        ui.text(label, { size: 9, color: "text-weak" }),
+        ui.text(value, { size: 15, weight: "semibold", color: color }),
+      ])
+    return ui.row({ gap: 6, w: "full" }, [
+      card("субагентов", String(all.length), "text", all.length),
+      card("активных", String(active), active ? "status-success" : "text-weak", active),
+      card("токены", pending ? "…" : fmtTokens(tokens), "text", tokens),
+      card("стоимость", pending ? "…" : fmtMoney(cost), "text", cost),
+      errors ? card("ошибок", String(errors), "status-danger", errors) : null,
+    ].filter(Boolean))
+  }
+
+  // --- Статистика по агентам ---
+  function statsTable(all: Row[]) {
+    const byAgent = new Map<string, Row[]>()
+    for (const r of all) {
+      const key = r.agent || "—"
+      if (!byAgent.has(key)) byAgent.set(key, [])
+      byAgent.get(key)!.push(r)
+    }
+    const rows: any[] = []
+    for (const [agent, list] of [...byAgent.entries()].sort()) {
+      rows.push({
+        agent: agent,
+        sessions: String(list.length),
+        tokens: list.some((r) => r.tokensPending) ? "…" : fmtTokens(list.reduce((n, r) => n + r.tokens, 0)),
+        cost: list.some((r) => r.tokensPending) ? "…" : fmtMoney(list.reduce((n, r) => n + r.cost, 0)),
+        time: fmtElapsed(Math.max(...list.map((r) => r.elapsed))),
+      })
+    }
+    if (rows.length < 2) return null
+    rows.push({
+      agent: "Итого",
+      sessions: String(all.length),
+      tokens: all.some((r) => r.tokensPending) ? "…" : fmtTokens(all.reduce((n, r) => n + r.tokens, 0)),
+      cost: all.some((r) => r.tokensPending) ? "…" : fmtMoney(all.reduce((n, r) => n + r.cost, 0)),
+      time: "",
+    })
+    return ui.table({
+      columns: [
+        { key: "agent", title: "Агент", width: "full", align: "start" },
+        { key: "sessions", title: "Сессий", minW: 52, align: "end" },
+        { key: "tokens", title: "Токены", minW: 60, align: "end" },
+        { key: "cost", title: "Стоимость", minW: 60, align: "end" },
+        { key: "time", title: "Время", minW: 56, align: "end" },
+      ],
+      rows: rows,
+      rowKey: "agent",
+      compact: true,
+      striped: true,
+    })
+  }
+
+  function sectionTitle(text: string, hint?: string) {
+    return ui.row({ gap: 8, align: "center", w: "full" }, [
+      ui.text(text, { weight: "semibold", size: 12 }),
+      hint ? ui.text(hint, { size: 10, color: "text-weak" }) : null,
+    ].filter(Boolean))
+  }
+
+  function build(view: any, props: any) {
     const now = Date.now()
-    const kids: any[] = []
-    const others: any[] = []
+    const rootId = props.sessionId
+    const all: Row[] = []
+    const byId = new Map<string, any>()
     for (const s of Sessions.List()) {
       if (!s.parentId) continue
       const row = toRow(s, now)
-      if (s.parentId === parentId) kids.push(row)
-      else others.push(row)
+      all.push(row)
+      byId.set(s.id, s)
     }
-    kids.sort(byActivity)
-    others.sort(byActivity)
-
     // Дозагрузка статистики для завершённых субагентов
-    for (const r of kids.concat(others)) ensureStats(r.id, r.status)
+    for (const r of all) ensureStats(r.id, r.status)
 
-    const active = kids.filter((r) => r.status !== "idle").length
-    const children: any[] = []
-
-    children.push(
-      ui.row({ gap: 8, align: "center", w: "full" }, [
-        ui.text("Субагенты", { weight: "semibold", size: 13 }),
-        ui.text(
-          active ? `${active} активных` : "нет активных",
-          { size: 11, color: active ? "status-success" : "text-weak" },
-        ),
-      ]),
-    )
-
-    if (!kids.length && !others.length) {
-      children.push(
-        ui.text(
-          "Пока нет дочерних сессий. Запустите задачу через субагента — она появится здесь в реальном времени.",
-          { size: 11, color: "text-weak" },
-        ),
-      )
-      return ui.col({ w: "full", pad: 10, gap: 8 }, children)
+    const childrenMap = new Map<string, Row[]>()
+    const detached: Row[] = []
+    for (const r of all) {
+      if (byId.has(r.parentId) || r.parentId === rootId) {
+        if (!childrenMap.has(r.parentId)) childrenMap.set(r.parentId, [])
+        childrenMap.get(r.parentId)!.push(r)
+      } else {
+        detached.push(r)
+      }
     }
 
-    for (const r of kids) children.push(rowNode(view, r))
+    const titleOf = (id: string) => {
+      if (id === rootId) return "текущая сессия"
+      const s = byId.get(id)
+      return s ? s.title || id : id
+    }
 
-    if (others.length) {
-      children.push(
-        ui.button({
-          text: (showOthers ? "▾ " : "▸ ") + `Другие сессии (${others.length})`,
-          size: "small",
-          onPress: view.Handler(() => {
-            showOthers = !showOthers
+    // Дерево от текущей сессии
+    const rootKids = (childrenMap.get(rootId) || []).sort(byActivity)
+    const treeItems = rootKids.map((r) => treeNode(r, childrenMap))
+
+    // Выбранный агент: сохранённый или первый в дереве
+    if (!selectedId || !all.some((r) => r.id === selectedId)) {
+      selectedId = rootKids.length ? rootKids[0].id : ""
+    }
+    const selected = all.find((r) => r.id === selectedId) || null
+
+    const body: any[] = []
+    body.push(summaryCards(all))
+
+    body.push(sectionTitle("Связи субагентов", rootKids.length ? "" : "нет дочерних"))
+    if (treeItems.length) {
+      body.push(
+        ui.tree({
+          items: treeItems,
+          selectedId: selectedId,
+          expandedIds: Object.keys(expanded).filter((k) => expanded[k]),
+          indent: 14,
+          onSelect: view.Handler((args: any) => {
+            selectedId = String(args && args.id || "")
+            changed.Fire()
+          }),
+          onToggle: view.Handler((args: any) => {
+            const id = String(args && args.id || "")
+            expanded[id] = !!(args && args.expanded)
             changed.Fire()
           }),
         }),
       )
-      if (showOthers) {
-        for (const r of others) children.push(rowNode(view, r))
+      if (selected) body.push(agentCard(view, selected, titleOf))
+    } else {
+      body.push(
+        ui.text(
+          "Пока нет дочерних сессий. Запустите задачу через субагента — появится здесь в реальном времени.",
+          { size: 11, color: "text-weak" },
+        ),
+      )
+    }
+
+    const table = statsTable(all)
+    if (table) {
+      body.push(sectionTitle("Статистика по агентам"))
+      body.push(table)
+    }
+
+    if (detached.length) {
+      body.push(sectionTitle("Отсоединённые сессии", String(detached.length)))
+      body.push(
+        ui.tree({
+          items: detached.sort(byActivity).map((r) => treeNode(r, childrenMap)),
+          selectedId: selectedId,
+          expandedIds: Object.keys(expanded).filter((k) => expanded[k]),
+          indent: 14,
+          onSelect: view.Handler((args: any) => {
+            selectedId = String(args && args.id || "")
+            changed.Fire()
+          }),
+          onToggle: view.Handler((args: any) => {
+            const id = String(args && args.id || "")
+            expanded[id] = !!(args && args.expanded)
+            changed.Fire()
+          }),
+        }),
+      )
+      if (selected && detached.some((r) => r.id === selected.id)) {
+        body.push(agentCard(view, selected, titleOf))
       }
     }
 
-    return ui.col({ w: "full", pad: 10, gap: 8 }, children)
+    return ui.col({ w: "full", pad: 10, gap: 10 }, body)
   }
 
   ctx.AddPanel({
     id: "subagents",
     title: "Субагенты",
-    description: "Живой статус дочерних сессий-субагентов",
+    description: "DSH-трекер: дерево связей, карточки агентов, статистика",
     order: 10,
     render: (view: any, props: any) =>
       view.Memo(
         "subagents",
         `${props.sessionId}:${changed.Version()}:${tick.Version()}`,
-        () => build(view, props.sessionId),
+        () => build(view, props),
       ),
   })
 
+  const Layout = ctx.GetService("Layout")
   ctx.AddCommand({
     id: "panel",
     title: "Субагенты: открыть панель",
