@@ -204,9 +204,12 @@ export default plugin.defineWindow((ctx: any) => {
     return active(b) - active(a) || b.elapsed - a.elapsed
   }
 
-  // --- Строка дерева (цветной статус, отступ, свёртывание, выбор) ---
-  function agentRow(view: any, r: Row, depth: number, hasKids: boolean, open: boolean, selected: boolean) {
+  // --- Строка дерева (цветной статус, ветвь, свёртывание, выбор) ---
+  function agentRow(view: any, r: Row, prefix: string, hasKids: boolean, open: boolean, selected: boolean) {
     const cells: any[] = []
+    if (prefix) {
+      cells.push(ui.text(prefix, { size: 11, color: "text-weaker" }))
+    }
     if (hasKids) {
       cells.push(
         ui.row(
@@ -246,7 +249,7 @@ export default plugin.defineWindow((ctx: any) => {
         gap: 6,
         align: "center",
         w: "full",
-        pl: 4 + depth * 14,
+        pl: 4,
         pr: 6,
         py: 4,
         radius: 6,
@@ -486,17 +489,29 @@ export default plugin.defineWindow((ctx: any) => {
       return s ? s.title || id : id
     }
 
-    // Строки дерева (рекурсивно, с отступами)
-    function renderRows(roots: Row[], selected: string): any[] {
+    // Строки дерева (ветви ├─ └─ │ как в дереве процессов)
+    function branchPrefix(trail: boolean[], isLast: boolean): string {
+      let s = ""
+      for (const has of trail) s += has ? "│  " : "   "
+      return s + (isLast ? "└─ " : "├─ ")
+    }
+
+    function renderRows(roots: Row[], selected: string, withBranches: boolean): any[] {
       const out: any[] = []
-      function walk(r: Row, depth: number) {
+      function walk(r: Row, trail: boolean[], isLast: boolean, isRoot: boolean) {
         if (!(r.id in expanded)) expanded[r.id] = true
         const kids = (childrenMap.get(r.id) || []).sort(byActivity)
         const open = expanded[r.id] !== false
-        out.push(agentRow(view, r, depth, kids.length > 0, open, r.id === selected))
-        if (kids.length && open) for (const k of kids) walk(k, depth + 1)
+        const prefix = isRoot && !withBranches ? "" : branchPrefix(trail, isLast)
+        out.push(agentRow(view, r, prefix, kids.length > 0, open, r.id === selected))
+        if (kids.length && open) {
+          kids.forEach((k, i) =>
+            walk(k, trail.concat([!isLast]), i === kids.length - 1, false),
+          )
+        }
       }
-      for (const r of roots.sort(byActivity)) walk(r, 0)
+      const sorted = roots.sort(byActivity)
+      sorted.forEach((r, i) => walk(r, [], i === sorted.length - 1, true))
       return out
     }
 
@@ -510,8 +525,27 @@ export default plugin.defineWindow((ctx: any) => {
     const body: any[] = []
     body.push(summaryCards(all))
 
-    const mainRows = renderRows(rootKids, selectedId)
+    // Корневой узел: текущая сессия, от которой растут ветви
+    const rootSession = Sessions.List().find((s: any) => s.id === rootId)
     body.push(sectionTitle("Связи субагентов", rootKids.length ? rootKids.length + " шт." : "нет дочерних"))
+    body.push(
+      ui.row(
+        { gap: 6, align: "center", w: "full", px: 6, py: 5, fill: "accent-subtle", radius: 6 },
+        [
+          ui.text("●", { size: 10, color: "accent" }),
+          ui.text(
+            rootSession ? truncate(rootSession.title || rootId, 44) : "Текущая сессия",
+            { size: 12, weight: "semibold", color: "text-strong" },
+          ),
+          ui.pill({ text: "текущая сессия", tone: "accent" }),
+          ui.text(
+            rootKids.length ? rootKids.length + " субагентов" : "без субагентов",
+            { size: 10, color: "text-weak" },
+          ),
+        ],
+      ),
+    )
+    const mainRows = renderRows(rootKids, selectedId, true)
     if (mainRows.length) {
       body.push(ui.col({ w: "full", gap: 1 }, mainRows))
     } else {
@@ -547,7 +581,7 @@ export default plugin.defineWindow((ctx: any) => {
 
     if (detached.length) {
       body.push(sectionTitle("Отсоединённые сессии", String(detached.length)))
-      body.push(ui.col({ w: "full", gap: 1 }, renderRows(detached, selectedId)))
+      body.push(ui.col({ w: "full", gap: 1 }, renderRows(detached, selectedId, false)))
       if (selected && detached.some((r) => r.id === selected.id)) {
         body.push(agentCard(view, selected, titleOf))
       }
